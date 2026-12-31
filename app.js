@@ -13,7 +13,7 @@
 'use strict';
 
 const APP = 'mein-dashboard';
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const PREVIEW = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
 
 /* ---------- Hilfsfunktionen ---------- */
@@ -117,12 +117,13 @@ let state = null;        // alle Daten (nur im Arbeitsspeicher, solange entsperr
 let sess = null;         // {key, salt, iter} wenn PIN aktiv
 let viewOnly = false;    // Ansichtsmodus für importierte Sicherungen
 let viewInfo = '';
-const ui = Object.assign({ todoFilter: 'all', showDone: false, projStatus: 'active', projCat: 'all', range: '30', from: '', to: '', todoPane: 0, collapsed: [] }, safeParse(ls.get(KEY_UI)) || {});
+const ui = Object.assign({ todoFilter: 'all', showDone: false, projStatus: 'active', projCat: 'all', range: '30', from: '', to: '', todoPane: 0, collapsed: [], overFold: false, projCompact: false }, safeParse(ls.get(KEY_UI)) || {});
+ui.overFold = ui.overFold === true; ui.projCompact = ui.projCompact === true;
 if (!Array.isArray(ui.collapsed)) ui.collapsed = [];
 if (!isDate(ui.from)) ui.from = ''; if (!isDate(ui.to)) ui.to = '';
 ui.range = String(ui.range); ui.todoPane = ui.todoPane === 1 ? 1 : 0; ui.calDay = null; ui.calMonth = null;
 ui.goalDay = null;
-const saveUi = () => ls.set(KEY_UI, JSON.stringify({ todoFilter: ui.todoFilter, showDone: ui.showDone, projStatus: ui.projStatus, projCat: ui.projCat, range: ui.range, from: ui.from, to: ui.to, todoPane: ui.todoPane, collapsed: state ? ui.collapsed.filter(id => state.todos.some(t => t.id === id || findSub(t.subs, id))) : ui.collapsed }));
+const saveUi = () => ls.set(KEY_UI, JSON.stringify({ todoFilter: ui.todoFilter, showDone: ui.showDone, projStatus: ui.projStatus, projCat: ui.projCat, range: ui.range, from: ui.from, to: ui.to, todoPane: ui.todoPane, overFold: ui.overFold, projCompact: ui.projCompact, collapsed: state ? ui.collapsed.filter(id => state.todos.some(t => t.id === id || findSub(t.subs, id))) : ui.collapsed }));
 
 /* ---------- Verschlüsselung (Web Crypto, im Browser eingebaut) ---------- */
 const te = new TextEncoder(), td = new TextDecoder();
@@ -157,11 +158,13 @@ async function newSession(pass) {
 
 /* ---------- Speichern ---------- */
 let saveTimer = null, saveChain = Promise.resolve();
-function save() { if (viewOnly) return; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 250); }
+function save() { if (viewOnly) return; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 300); }
+let lastSaved = { text: null, pin: null, sess: null }; // unveränderte Daten nicht erneut verschlüsseln und schreiben
 function flush() {
   clearTimeout(saveTimer); saveTimer = null;
   if (viewOnly || !state) return saveChain;
   const text = JSON.stringify(state), pin = state.settings.pin, s = sess;
+  if (text === lastSaved.text && pin === lastSaved.pin && s === lastSaved.sess) return saveChain;
   saveChain = saveChain.then(async () => {
     let ok;
     if (pin) {
@@ -174,6 +177,7 @@ function flush() {
       if (ok) ls.del(KEY_ENC);
     }
     if (!ok) toast('Speichern fehlgeschlagen – Speicher voll oder blockiert');
+    else lastSaved = { text, pin, sess: s };
   }).catch(() => toast('Speichern fehlgeschlagen'));
   return saveChain;
 }
@@ -209,17 +213,27 @@ function ask(text, opt = {}) {
   });
 }
 let sheetPushed = false;
+let popIgnore = 0; // Anzahl eigener history.back()-Aufrufe, deren popstate wir ignorieren
 function openSheet(title, html, mount) {
   $('#sheetTitle').textContent = title;
-  const b = $('#sheetBody'); b.innerHTML = html; b.scrollTop = 0;
+  const b = $('#sheetBody'); b.innerHTML = html;
   $('#sheetWrap').hidden = false;
   document.body.style.overflow = 'hidden';
   if (!sheetPushed) { try { history.pushState({ sheet: 1 }, ''); sheetPushed = true; } catch (e) { /* Vorschau */ } }
   if (mount) mount(b);
+  // Speichern/Löschen-Leiste fest unten anzeigen (bleibt beim Scrollen sichtbar)
+  const sf = $('#sheetFoot'), f = b.querySelector(':scope > .sheet-foot');
+  sf.innerHTML = ''; sf.hidden = !f; if (f) sf.append(f);
+  $('.sheet').classList.toggle('hasfoot', !!f);
+  // immer ganz oben beginnen
+  b.scrollTop = 0; requestAnimationFrame(() => { b.scrollTop = 0; });
 }
-function hideSheet() { closeColorMenu(); $('#sheetWrap').hidden = true; document.body.style.overflow = ''; $('#sheetBody').innerHTML = ''; }
-function closeSheet() { hideSheet(); if (sheetPushed) { sheetPushed = false; try { history.back(); } catch (e) { /* */ } } }
-window.addEventListener('popstate', () => { if (sheetPushed) { sheetPushed = false; hideSheet(); } });
+function hideSheet() { closeColorMenu(); $('#sheetWrap').hidden = true; document.body.style.overflow = ''; $('#sheetBody').innerHTML = ''; $('#sheetFoot').innerHTML = ''; $('#sheetFoot').hidden = true; }
+function closeSheet() { hideSheet(); if (sheetPushed) { sheetPushed = false; try { popIgnore++; history.back(); } catch (e) { popIgnore = Math.max(0, popIgnore - 1); } } }
+window.addEventListener('popstate', () => {
+  if (popIgnore > 0) { popIgnore--; return; } // stammt von closeSheet – nicht ein neu geöffnetes Fenster schließen
+  if (sheetPushed) { sheetPushed = false; hideSheet(); }
+});
 $('#sheetClose').onclick = closeSheet;
 $('#backdrop').onclick = closeSheet;
 document.addEventListener('keydown', e => {
@@ -291,6 +305,8 @@ function route() {
 function render(top) {
   const p = PAGES[cur];
   $('#pageTitle').textContent = p.title;
+  const tf = $('#titleFold'); tf.hidden = cur !== 'projekte';
+  if (cur === 'projekte') { tf.innerHTML = ui.projCompact ? ICON.right : ICON.down; tf.setAttribute('aria-label', ui.projCompact ? 'Projekte ausklappen' : 'Projekte einklappen'); tf.setAttribute('aria-expanded', String(!ui.projCompact)); }
   $$('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === cur));
   $('#fab').hidden = !p.fab;
   $('#dots').hidden = cur !== 'aufgaben';
@@ -301,6 +317,7 @@ function render(top) {
   window.scrollTo(0, top ? 0 : y);
 }
 $('#fab').onclick = () => PAGES[cur].fab && PAGES[cur].fab();
+$('#titleFold').onclick = () => { ui.projCompact = !ui.projCompact; saveUi(); render(); };
 /* Knopf oben rechts: je Seite nur die passenden Einstellungen, alles andere unter Auswertung */
 const GEAR = $('#btnSettings').innerHTML;
 const SLIDERS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>';
@@ -389,11 +406,19 @@ function renderTodos(v) {
     clearTimeout(t);
     t = setTimeout(() => { saveUi(); fitPager(); }, 90);
   };
-  pg.addEventListener('touchstart', growPager, { passive: true });
-  pg.addEventListener('touchend', () => setTimeout(fitPager, 500), { passive: true });
+  let tx = 0, ty = 0, grown = false;
+  pg.addEventListener('touchstart', e => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; grown = false; }, { passive: true });
+  pg.addEventListener('touchmove', e => {
+    if (grown) return;
+    const dx = Math.abs(e.touches[0].clientX - tx), dy = Math.abs(e.touches[0].clientY - ty);
+    if (dx > 8 && dx > dy) { grown = true; growPager(); }
+  }, { passive: true });
+  pg.addEventListener('touchend', () => { if (grown) setTimeout(fitPager, 500); }, { passive: true });
 }
-function growPager() { const pg = $('#pager'); if (pg) pg.style.height = Math.max($('#pane0').offsetHeight, $('#pane1').offsetHeight) + 'px'; }
-function fitPager() { const pg = $('#pager'), p = $('#pane' + ui.todoPane); if (pg && p) pg.style.height = p.offsetHeight + 'px'; }
+// Die Wisch-Fläche reicht immer mindestens bis zur unteren Leiste, auch wenn wenig Inhalt da ist
+function pagerMin(pg) { return Math.max(0, window.innerHeight - pg.getBoundingClientRect().top - $('.tabs').offsetHeight); }
+function growPager() { const pg = $('#pager'); if (pg) pg.style.height = Math.max($('#pane0').offsetHeight, $('#pane1').offsetHeight, pagerMin(pg)) + 'px'; }
+function fitPager() { const pg = $('#pager'), p = $('#pane' + ui.todoPane); if (pg && p) pg.style.height = Math.max(p.offsetHeight, pagerMin(pg)) + 'px'; }
 function setDots(p) { const d = $('#dots'); if (d) d.style.setProperty('--p', p.toFixed(3)); }
 function setSeg() { setDots(ui.todoPane); }
 ACT.pane = a => {
@@ -414,7 +439,12 @@ function listPane(items) {
   for (const [k, label] of G) {
     const list = groups[k]; if (!list) continue;
     list.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.ref.created || 0) - (b.ref.created || 0));
-    h += `<div class="sec-h${k === 'over' ? ' over' : ''}"><span>${label}</span><span>${list.length}</span></div>` + list.map(taskHTML).join('');
+    if (k === 'over') {
+      // Überfällige Aufgaben lassen sich mit dem Pfeil ein- und ausklappen
+      h += `<div class="sec-h over"><button class="fold-h" data-act="overFold" aria-expanded="${!ui.overFold}">${ui.overFold ? ICON.right : ICON.down}${label}</button><span>${list.length}</span></div>` + (ui.overFold ? '' : list.map(taskHTML).join(''));
+      continue;
+    }
+    h += `<div class="sec-h"><span>${label}</span><span>${list.length}</span></div>` + list.map(taskHTML).join('');
   }
   if (ui.showDone && done.length) h += `<div class="sec-h"><span>Erledigt</span><span>${done.length}</span></div>` + done.map(taskHTML).join('');
   return h + '<p class="swipe-hint">Nach links wischen für den Kalender</p>';
@@ -502,6 +532,7 @@ ACT.subsFold = a => {
   if (open) ui.collapsed.push(...ids);
   saveUi(); render();
 };
+ACT.overFold = () => { ui.overFold = !ui.overFold; saveUi(); render(); fitPager(); };
 ACT.showDone = () => { ui.showDone = !ui.showDone; saveUi(); render(); };
 ACT.toggle = a => {
   const o = findItem(a); if (!o) return;
@@ -546,7 +577,7 @@ function editTodo(id, presetDate) {
     const parentList = path => path.length === 1 ? d.subs : at(path.slice(0, -1)).subs;
     const rows = (list, depth, path) => list.map((s, i) => {
       const p = [...path, i], ps = p.join('.');
-      return `<div class="li d${depth}"><button type="button" class="check sm${s.done ? ' on' : ''}" data-p="${ps}" data-a="tog" aria-label="Abhaken">${ICON.check}</button><input type="text" data-p="${ps}" value="${esc(s.title)}" placeholder="${depth ? 'Unter-Unteraufgabe' : 'Unteraufgabe'}" maxlength="200">${depth < 2 ? `<button type="button" class="icon-btn" data-p="${ps}" data-a="add" aria-label="Unteraufgabe darunter anlegen">${ICON.subadd}</button>` : '<span style="width:38px;flex:none"></span>'}<button type="button" class="icon-btn" data-p="${ps}" data-a="del" aria-label="Entfernen">${ICON.x}</button></div>` + rows(s.subs || [], depth + 1, p);
+      return `<div class="li d${depth}"><button type="button" class="check sm${s.done ? ' on' : ''}" data-p="${ps}" data-a="tog" aria-label="Abhaken">${ICON.check}</button><input type="text" data-p="${ps}" value="${esc(s.title)}" placeholder="${depth ? 'Unter-Unteraufgabe' : 'Unteraufgabe'}" maxlength="200" enterkeyhint="next"><input class="nextcatch" data-next="${ps}" aria-hidden="true" autocomplete="off">${depth < 2 ? `<button type="button" class="icon-btn" data-p="${ps}" data-a="add" aria-label="Unteraufgabe darunter anlegen">${ICON.subadd}</button>` : '<span style="width:38px;flex:none"></span>'}<button type="button" class="icon-btn" data-p="${ps}" data-a="del" aria-label="Entfernen">${ICON.x}</button></div>` + rows(s.subs || [], depth + 1, p);
     }).join('');
     const draw = focus => {
       box.innerHTML = rows(d.subs, 0, []);
@@ -555,13 +586,23 @@ function editTodo(id, presetDate) {
     const newSub = () => ({ id: uid(), title: '', done: false, subs: [] });
     draw();
     box.oninput = e => { if (e.target.dataset.p) at(P(e.target.dataset.p)).title = e.target.value; };
-    box.onkeydown = e => {
-      if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
-      e.preventDefault();
-      const p = P(e.target.dataset.p), i = p[p.length - 1];
+    // „Weiter“/Enter: direkt eine neue Unteraufgabe auf derselben Ebene anlegen
+    const nextSub = ps => {
+      const p = P(ps), i = p[p.length - 1];
+      if (!at(p).title.trim()) { document.activeElement && document.activeElement.blur(); return; }
       parentList(p).splice(i + 1, 0, newSub());
       draw([...p.slice(0, -1), i + 1].join('.'));
     };
+    box.onkeydown = e => {
+      if ((e.key !== 'Enter' && e.keyCode !== 13) || !e.target.dataset.p || e.target.tagName !== 'INPUT') return;
+      e.preventDefault(); nextSub(e.target.dataset.p);
+    };
+    // Die Android-Taste „Weiter“ springt ins nächste Feld – direkt dahinter liegt ein unsichtbarer Fänger
+    box.addEventListener('focusin', e => {
+      const ps = e.target.dataset.next; if (ps == null) return;
+      const own = box.querySelector(`input[data-p="${ps}"]`);
+      if (e.relatedTarget === own) nextSub(ps); else if (own) own.focus();
+    });
     box.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       const p = P(b.dataset.p), node = at(p);
@@ -628,6 +669,13 @@ function renderProjects(v) {
     <select data-ch="projCat" aria-label="Kategorie">${catOpts.map(([k, l]) => `<option value="${esc(k)}"${k === c ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
     <select data-ch="projStatus" aria-label="Status">${statusOpts.map(([k, l]) => `<option value="${k}"${k === f ? ' selected' : ''}>${k === 'all' ? l : `${l} (${count(k)})`}</option>`).join('')}</select></div>`;
   if (!list.length) h += `<div class="empty"><h3>${state.projects.length ? 'Keine Projekte in dieser Auswahl' : 'Noch keine Projekte'}</h3><p>Tippe auf <b>+</b>, um ein Projekt anzulegen.</p></div>`;
+  if (ui.projCompact) {
+    h += list.map(p => {
+      const cat = catById(state.projCats, p.cat);
+      return `<button class="proj-row" data-act="openProj" data-id="${esc(p.id)}"><span class="num">${esc(p.number || '–')}</span><span class="nm">${esc(p.name)}</span>${cat ? `<span class="badge"><i class="dot" style="background:var(--c${cat.color})"></i>${esc(cat.name)}</span>` : ''}</button>`;
+    }).join('');
+    v.innerHTML = h; return;
+  }
   h += list.map(p => {
     const cat = catById(state.projCats, p.cat);
     const n = p.steps.length, dn = p.steps.filter(s => s.done).length;
@@ -685,14 +733,24 @@ function editProject(id) {
     const box = $('#pSteps', root);
     const draw = focusLast => {
       box.innerHTML = d.steps.map((s, i) => `<div class="card" style="padding:8px 10px">
-        <div class="li"><button type="button" class="check sm${s.done ? ' on' : ''}" data-i="${i}" data-a="tog" aria-label="Abhaken">${ICON.check}</button><input type="text" data-i="${i}" data-k="title" value="${esc(s.title)}" placeholder="Arbeitsschritt" maxlength="200"><button type="button" class="icon-btn" data-i="${i}" data-a="del" aria-label="Entfernen">${ICON.x}</button></div>
+        <div class="li"><button type="button" class="check sm${s.done ? ' on' : ''}" data-i="${i}" data-a="tog" aria-label="Abhaken">${ICON.check}</button><input type="text" data-i="${i}" data-k="title" value="${esc(s.title)}" placeholder="Arbeitsschritt" maxlength="200" enterkeyhint="next"><input class="nextcatch" data-nexti="${i}" aria-hidden="true" autocomplete="off"><button type="button" class="icon-btn" data-i="${i}" data-a="del" aria-label="Entfernen">${ICON.x}</button></div>
         <div class="li" style="margin-top:6px;padding-left:30px"><span class="small muted" style="width:44px;flex:none">Datum</span><input type="date" data-i="${i}" data-k="date" value="${esc(s.date || '')}" style="flex:1;width:auto"></div>
         <div class="li" style="margin-top:6px;padding-left:30px"><textarea class="step-note" data-i="${i}" data-k="note" rows="1" placeholder="Notiz (optional)" maxlength="1000">${esc(s.note || '')}</textarea></div></div>`).join('');
       if (focusLast) { const l = $$('input[data-k=title]', box).pop(); l && l.focus(); }
     };
     draw();
     box.oninput = e => { const i = e.target.dataset.i; if (i != null && e.target.dataset.k) d.steps[i][e.target.dataset.k] = e.target.value; };
-    box.onkeydown = e => { if (e.key === 'Enter' && e.target.dataset.k === 'title') { e.preventDefault(); d.steps.push({ id: uid(), title: '', date: '', note: '', done: false }); draw(true); } };
+    const nextStep = i => {
+      if (!d.steps[i] || !d.steps[i].title.trim()) { document.activeElement && document.activeElement.blur(); return; }
+      d.steps.splice(i + 1, 0, { id: uid(), title: '', date: '', note: '', done: false }); draw();
+      const el = box.querySelector(`input[data-k=title][data-i="${i + 1}"]`); if (el) el.focus();
+    };
+    box.onkeydown = e => { if ((e.key === 'Enter' || e.keyCode === 13) && e.target.dataset.k === 'title') { e.preventDefault(); nextStep(+e.target.dataset.i); } };
+    box.addEventListener('focusin', e => {
+      const i = e.target.dataset.nexti; if (i == null) return;
+      const own = box.querySelector(`input[data-k=title][data-i="${i}"]`);
+      if (e.relatedTarget === own) nextStep(+i); else if (own) own.focus();
+    });
     box.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       const i = +b.dataset.i;
@@ -1238,10 +1296,15 @@ function editSport(id, back) {
    ===================================================================== */
 const charts = new Map(); let chartSeq = 0, chartRO = null;
 function chartSlot(spec) { const id = 'ch' + (++chartSeq); charts.set(id, spec); return `<div class="chart" id="${id}" style="height:${spec.h || 180}px"></div>`; }
+let chartIO = null;
 function mountCharts() {
   if (chartRO) chartRO.disconnect();
+  if (chartIO) chartIO.disconnect();
   chartRO = new ResizeObserver(list => { for (const en of list) drawChart(en.target); });
-  for (const id of charts.keys()) { const el = document.getElementById(id); if (el) chartRO.observe(el); }
+  chartIO = new IntersectionObserver(list => {
+    for (const en of list) if (en.isIntersecting) { chartIO.unobserve(en.target); chartRO.observe(en.target); }
+  }, { rootMargin: '400px 0px' });
+  for (const id of charts.keys()) { const el = document.getElementById(id); if (el) chartIO.observe(el); }
 }
 function niceStep(x) { if (!(x > 0)) return 1; const p = Math.pow(10, Math.floor(Math.log10(x))); const f = x / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; }
 function drawChart(el) {
@@ -1689,7 +1752,7 @@ $('#lockForm').onsubmit = async e => {
   e.preventDefault();
   const btn = $('#lockBtn'), err = $('#lockErr');
   if (Date.now() < lockedUntil) { err.textContent = `Bitte ${Math.ceil((lockedUntil - Date.now()) / 1000)} Sekunden warten.`; return; }
-  btn.disabled = true; btn.textContent = 'Prüfe …';
+  btn.disabled = true; btn.textContent = 'Entsperre …';
   try {
     const r = await unseal(safeParse(ls.get(KEY_ENC)), $('#lockPin').value);
     state = normalize(JSON.parse(r.text)); sess = { key: r.key, salt: r.salt, iter: r.iter };
@@ -1856,7 +1919,7 @@ function start() {
   if (!PREVIEW && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if (!PREVIEW && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     const had = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    setTimeout(() => navigator.serviceWorker.register('sw.js').catch(() => {}), 1500);
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('Neue Version installiert', 'Neu laden', () => location.reload(), 15000); });
   }
 }

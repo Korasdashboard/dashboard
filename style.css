@@ -186,7 +186,8 @@ input[type=color]{width:46px;height:46px;border:0;background:none;padding:0}
 
 /* Toast & Tooltip */
 #toast{position:fixed;left:50%;bottom:calc(88px + var(--safe-b));transform:translateX(-50%) translateY(20px);z-index:40;background:#241c16;color:#fff;padding:10px 12px 10px 16px;border-radius:12px;display:flex;gap:12px;align-items:center;opacity:0;pointer-events:none;transition:.2s;max-width:calc(100% - 32px);box-shadow:0 6px 20px #0005;font-size:15px}
-#toast.show{opacity:1;transform:translateX(-50%);pointer-events:auto}
+#toast.show{opacity:1;transform:translateX(-50%);pointer-events:none}
+#toast.show button{pointer-events:auto}
 #toast button{background:none;border:0;color:#f4b6b8;font-weight:700;cursor:pointer;min-height:36px;padding:0 6px}
 #tip{position:fixed;z-index:45;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 9px;border-radius:8px;opacity:0;transition:opacity .1s;white-space:nowrap;line-height:1.35}
 #tip.show{opacity:1}
@@ -330,3 +331,24 @@ input[type=time]{width:128px}
 /* Ziele mit mehreren Kriterien */
 .crit+.crit{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .crit-h{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px;font-size:14px;font-weight:600;color:var(--muted)}
+
+/* Feste Fußzeile in Bearbeiten-Fenstern */
+.sheet-body{overflow-anchor:none}
+.sheet-fixfoot{flex:none;padding:10px 18px calc(10px + var(--safe-b));border-top:1px solid var(--line);background:var(--bg)}
+.sheet-fixfoot .sheet-foot{margin:0!important}
+.sheet.hasfoot .sheet-body{padding-bottom:20px}
+/* unsichtbarer Fänger für die Tastatur-Taste „Weiter“ */
+.list-edit .li{position:relative}
+input.nextcatch{position:absolute;right:0;bottom:0;width:1px!important;height:1px;min-height:0!important;padding:0!important;border:0!important;opacity:0;pointer-events:none;background:transparent!important}
+
+/* Einklappen: überfällige Aufgaben und Projektliste */
+.fold-h{border:0;background:none;padding:4px 0;margin:-4px 0;font:inherit;color:inherit;display:inline-flex;align-items:center;gap:4px;cursor:pointer;min-height:32px}
+.fold-h svg{width:16px;height:16px}
+.title-wrap{display:flex;align-items:center;gap:2px;min-width:0}
+.title-fold{width:36px;height:36px;color:var(--muted)}
+.title-fold svg{width:22px;height:22px}
+.proj-row{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:10px 14px;border:0;border-radius:var(--r);background:var(--card);color:var(--ink);text-align:left;cursor:pointer;font:inherit}
+.proj-row+.proj-row{margin-top:6px}
+.proj-row .num{font-size:13px;font-weight:700;color:var(--muted);flex:none;font-variant-numeric:tabular-nums}
+.proj-row .nm{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.proj-row .badge{flex:none;max-width:40%;overflow:hidden;white-space:nowrap}

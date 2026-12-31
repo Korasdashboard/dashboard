@@ -1,8 +1,8 @@
 /* Service Worker – macht die App offline nutzbar.
    Er lädt NUR die eigenen App-Dateien (gleiche Adresse) in einen Zwischenspeicher.
    Er sieht und verschickt keine Daten: deine Einträge liegen im localStorage, nicht hier. */
-const CACHE = 'mein-dashboard-v1.2.0';
-const FILES = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
+const CACHE = 'mein-dashboard-v1.3.0';
+const FILES = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
